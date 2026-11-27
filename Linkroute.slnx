@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Linkroute.Core/Linkroute.Core.csproj" />
+    <Project Path="src/Linkroute/Linkroute.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Linkroute.Core.Tests/Linkroute.Core.Tests.csproj" />

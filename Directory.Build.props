@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Authors>Chris Webb</Authors>
+    <Product>Linkroute</Product>
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+</Project>

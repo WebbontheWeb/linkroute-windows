@@ -22,21 +22,45 @@ public static class Links
         // A local path (C:\..., \\server\...) only arrives via the HTML file association.
         if (WinPath.IsFullyQualified(s) && !s.Contains("://", StringComparison.Ordinal))
         {
-            return fileExists(s) ? new Uri(s) : null;
+            return fileExists(s) && Uri.TryCreate(s, UriKind.Absolute, out var file) && file.IsFile
+                && IsSafeArgument(file.AbsoluteUri) ? file : null;
         }
 
-        return Uri.TryCreate(s, UriKind.Absolute, out var url) && IsWebUrl(url) ? url : null;
+        // The safety check matters for hosts: unlike the rest of a URL they aren't percent-encoded,
+        // and Uri tolerates some odd characters in them (e.g. a non-breaking space).
+        return Uri.TryCreate(s, UriKind.Absolute, out var url) && IsWebUrl(url) && IsSafeArgument(url.AbsoluteUri)
+            ? url : null;
     }
 
     /// <summary>
-    /// The form a link is passed to a browser in. <see cref="Uri.AbsoluteUri"/> is percent-encoded, so it
-    /// never contains spaces or quotes, and it starts with a scheme, so it can't be read as a switch.
+    /// The form a link is passed to a browser in: never contains spaces or quotes, and starts with a
+    /// scheme, so it can't be read as a switch.
     /// </summary>
+    /// <remarks>
+    /// <see cref="Uri.AbsoluteUri"/> guarantees that by percent-encoding, but it also rewrites harmless
+    /// parts (<c>%41</c> → <c>A</c>, a stray <c>%</c> → <c>%25</c>), which can break signed links. So what
+    /// follows the host is passed on as written whenever it's plain, safe ASCII. The scheme and host always
+    /// come from the parsed URL, so the browser can't see a different host than the rules did.
+    /// </remarks>
     public static string ToArgument(Uri url)
     {
-        var s = url.AbsoluteUri;
+        var s = WithOriginalPath(url) ?? url.AbsoluteUri;
         if (!IsSafeArgument(s)) throw new ArgumentException("Link can't be passed safely on a command line.", nameof(url));
         return s;
+    }
+
+    private static string? WithOriginalPath(Uri url)
+    {
+        if (!IsWebUrl(url)) return null;
+        var original = url.OriginalString;
+        var scheme = original.IndexOf("://", StringComparison.Ordinal);
+        if (scheme != url.Scheme.Length) return null;
+        var start = original.IndexOfAny(['/', '\\', '?', '#'], scheme + 3);
+        if (start < 0) return null;
+        var rest = original[start..];
+        // Browsers read '\' as '/', and before a closing quote it would escape it: leave those encoded.
+        if (!rest.All(c => c is > ' ' and < '\x7f' and not ('"' or '\\'))) return null;
+        return url.GetLeftPart(UriPartial.Authority) + (rest[0] == '/' ? "" : "/") + rest;
     }
 
     /// <summary>True when <paramref name="s"/> can't split into several arguments or be read as a switch.</summary>
@@ -55,11 +79,11 @@ public static class Links
         return s.Length > 50 ? s[..47] + "…" : s;
     }
 
-    /// <summary>The domain the picker offers to make a rule for: the host without "www.".</summary>
+    /// <summary>The domain the picker offers to make a rule for: the host without "www." (but www.com stays whole).</summary>
     public static string? RuleDomain(Uri url)
     {
         if (!IsWebUrl(url)) return null;
         var host = url.Host.ToLowerInvariant();
-        return host.StartsWith("www.", StringComparison.Ordinal) ? host[4..] : host;
+        return host.StartsWith("www.", StringComparison.Ordinal) && host.IndexOf('.', 4) > 0 ? host[4..] : host;
     }
 }

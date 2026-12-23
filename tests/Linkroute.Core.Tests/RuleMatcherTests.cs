@@ -33,6 +33,37 @@ public class RuleMatcherTests
         Assert.False(RuleMatcher.Matches("github.com/acme", U("https://github.com/")));
     }
 
+    [Theory]
+    [InlineData("x.sharepoint.com/sites/My%20Team")]
+    [InlineData("x.sharepoint.com/sites/my team")]
+    [InlineData("https://x.sharepoint.com/sites/My%20Team/")]
+    public void PathsMatchPlainOrEncoded(string pattern)
+    {
+        Assert.True(RuleMatcher.IsValid(pattern));
+        Assert.True(RuleMatcher.Matches(pattern, U("https://x.sharepoint.com/sites/My%20Team/doc")));
+        Assert.False(RuleMatcher.Matches(pattern, U("https://x.sharepoint.com/sites/My%20Teams")));
+    }
+
+    [Theory]
+    [InlineData("münchen.de")]
+    [InlineData("MÜNCHEN.de")]
+    [InlineData("xn--mnchen-3ya.de")]
+    public void InternationalDomainsMatchInEitherForm(string pattern)
+    {
+        Assert.True(RuleMatcher.Matches(pattern, U("https://www.münchen.de/")));
+        Assert.True(RuleMatcher.Matches(pattern, U("https://xn--mnchen-3ya.de/")));
+    }
+
+    [Fact]
+    public void Ipv6Hosts()
+    {
+        Assert.True(RuleMatcher.Matches("[::1]", U("http://[::1]:3000/")));
+        Assert.True(RuleMatcher.Matches("[0:0:0:0:0:0:0:1]:8080/a", U("http://[::1]/a/b")));
+        Assert.False(RuleMatcher.Matches("[::1]", U("http://[::2]/")));
+        Assert.False(RuleMatcher.IsValid("[::1"));
+        Assert.False(RuleMatcher.IsValid("fe80::1"));
+    }
+
     [Fact]
     public void TrailingDotHostStillMatches()
     {
@@ -111,6 +142,12 @@ public class ProfileParsingTests
         Assert.Equal(["Default", "personal", "Work"], state.Profiles.Select(p => p.Name));
         Assert.Equal("Profile 1", state.Profiles.First(p => p.Name == "Work").Id);
     }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("[]")]
+    [InlineData("{}")]
+    public void ChromiumLocalStateWithoutProfiles(string json) => Assert.Empty(new ChromiumLocalState(json).Profiles);
 
     [Fact]
     public void NaturalOrderingPutsTwoBeforeTen()

@@ -11,7 +11,7 @@ internal sealed class Browser
 {
     /// <summary>Key name under SOFTWARE\Clients\StartMenuInternet, e.g. "Google Chrome". Stable per install.</summary>
     public required string Id { get; init; }
-    public required string Name { get; init; }
+    public required string Name { get; set; }
     public required string ExePath { get; init; }
     /// <summary>
     /// The browser's own registered command for https links (e.g. <c>"…\msedge.exe" --single-argument %1</c>),
@@ -39,7 +39,7 @@ internal sealed record TargetOption(Target Target, string Title, Browser Browser
 /// Windows keeps an official list of browsers at SOFTWARE\Clients\StartMenuInternet (per-user and
 /// per-machine) — it's what the Default apps page reads — so unlike macOS there's no heuristic filtering.
 /// </remarks>
-internal sealed class BrowserCatalog
+internal sealed class BrowserCatalog : IInstalledBrowsers
 {
     private const string ClientsKey = @"SOFTWARE\Clients\StartMenuInternet";
 
@@ -79,6 +79,11 @@ internal sealed class BrowserCatalog
                     if (key is not null && Read(id, key) is { } browser) found[id] = browser;
                 }
             }
+        }
+        // Two installs of the same browser share a name; tell them apart by ID.
+        foreach (var same in found.Values.GroupBy(b => b.Name).Where(g => g.Count() > 1).ToList())
+        {
+            foreach (var browser in same) browser.Name = $"{browser.Name} ({browser.Id})";
         }
         Browsers = found.Values.OrderBy(b => b.Name, Comparer<string>.Create(ChromiumLocalState.NaturalCompare)).ToList();
     }
@@ -151,6 +156,21 @@ internal sealed class BrowserCatalog
 
     public Browser? Get(string id) =>
         Browsers.FirstOrDefault(b => b.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+
+    public bool IsInstalled(string browser) => Get(browser) is not null;
+
+    public bool HasProfile(string browser, string profile) => Get(browser)?.HasProfile(profile) ?? false;
+
+    /// <summary>A running browser, else Edge (always present on Windows), else anything.</summary>
+    public string? Fallback()
+    {
+        var running = RunningIds();
+        var order = DisplayOrder(running);
+        var pick = order.FirstOrDefault(b => running.Contains(b.Id))
+            ?? Get("Microsoft Edge")
+            ?? order.FirstOrDefault();
+        return pick?.Id;
+    }
 
     public Browser? ForExecutable(string exePath) =>
         Browsers.FirstOrDefault(b => b.ExePath.Equals(exePath, StringComparison.OrdinalIgnoreCase));

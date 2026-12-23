@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using Linkroute.Core;
 
 namespace Linkroute;
@@ -6,8 +8,8 @@ namespace Linkroute;
 internal sealed class LinkrouteApp : ApplicationContext
 {
     private readonly BrowserCatalog _catalog = new();
-    private readonly SettingsStore _store = new();
-    private readonly Router _router;
+    private readonly SettingsStore _store = new(AppPaths.Settings, Log.Error);
+    private readonly LinkHandler _handler;
     private readonly TrayController _tray;
     private readonly ForegroundTracker _tracker;
     /// <summary>
@@ -18,6 +20,7 @@ internal sealed class LinkrouteApp : ApplicationContext
     private readonly SynchronizationContext _ui;
     /// <summary>Executables seen activating that are known not to be browsers, so app switches stay cheap.</summary>
     private readonly HashSet<string> _nonBrowsers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentQueue<LinkMessage> _incoming = new();
     private RulesForm? _rulesForm;
 
     public LinkrouteApp()
@@ -25,61 +28,39 @@ internal sealed class LinkrouteApp : ApplicationContext
         _catalog.Refresh();
         Log.Info($"Found {_catalog.Browsers.Count} browsers");
 
-        _host = new Form { ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.None, Opacity = 0, Size = new(1, 1) };
-        _ = _host.Handle;  // create the window without showing it
+        _host = LinkPicker.CreateHost();
         _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
 
-        _router = new Router(_catalog, _store);
-        _tray = new TrayController(_catalog, _router, _store, ShowRules, ExitThread);
+        var router = new Router(_catalog, _store);
+        _handler = new LinkHandler(_catalog, _store, router);
+        _tray = new TrayController(_catalog, router, _store, ShowRules, ExitThread);
         _store.Changed += _tray.RefreshIcon;
         _tracker = new ForegroundTracker(OnForegroundChanged);
     }
 
     /// <summary>Called from any thread with links forwarded by another Linkroute process.</summary>
-    public void Receive(LinkMessage message) => _ui.Post(_ => Route(message), null);
+    public void Receive(LinkMessage message)
+    {
+        _incoming.Enqueue(message);
+        _ui.Post(_ => { while (_incoming.TryDequeue(out var next)) Route(next); }, null);
+    }
 
-    private bool DryRun => _store.Current.DryRun;
+    /// <summary>After the message loop has ended: a link that came too late for it.</summary>
+    public bool TryTakeUnrouted([NotNullWhen(true)] out LinkMessage? message) => _incoming.TryDequeue(out message);
 
     private void Route(LinkMessage message)
     {
-        var urls = new List<Uri>();
-        foreach (var raw in message.Links)
-        {
-            if (Links.Accept(raw, File.Exists) is { } url) urls.Add(url);
-            // Anything else (javascript:, file: links, "--some-flag") is refused: it could be
-            // misread by the browser, or passed to it as a command-line switch.
-            else Log.Error("Ignored a link that isn't http(s) or a local file");
-        }
+        var urls = LinkHandler.Accept(message);
         if (urls.Count == 0) return;
         if (_catalog.Browsers.Count == 0) _catalog.Refresh();
 
         if (message.Picker)
         {
-            LinkPicker.Show(urls, _catalog, _store, _host, target =>
-            {
-                if (DryRun) Log.Info($"[dry run] picked {_catalog.Title(target)}");
-                else Launcher.Open(urls, target, _catalog);
-            });
-            return;
+            LinkPicker.Show(urls, _catalog, _store.SetRule, _host, target => _handler.OpenPicked(urls, target));
         }
-
-        foreach (var url in urls)
+        else
         {
-            if (_router.Resolve(url) is not { } decision)
-            {
-                Log.Error("No browser available to open a link");
-                continue;
-            }
-            var dest = $"{_catalog.Title(decision.Target)} ({decision})";
-            if (DryRun)
-            {
-                Log.Info($"[dry run] {(url.IsFile ? "file" : url.Host)} → {dest}");
-            }
-            else
-            {
-                Log.Info($"link → {dest}");
-                Launcher.Open([url], decision.Target, _catalog);
-            }
+            _handler.Route(urls);
         }
     }
 

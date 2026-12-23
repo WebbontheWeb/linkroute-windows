@@ -40,9 +40,9 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 
 This publishes to `%LOCALAPPDATA%\Programs\Linkroute`, writes the per-user registry entries (no admin needed), and starts the tray app. Then open the tray menu → **Make Linkroute the Default Browser…**, which opens Settings on Linkroute's page — set it for HTTP, HTTPS, and optionally .htm/.html. Windows doesn't let apps set this themselves. Optionally enable **Open at Login** from the same menu.
 
-The app *builds* on macOS/Linux too (`dotnet build`, thanks to `EnableWindowsTargeting`), and `dotnet test` runs the core tests anywhere.
+The app *builds* on macOS/Linux too (`dotnet build`, thanks to `EnableWindowsTargeting`), and `dotnet test` runs the core tests anywhere. On Windows it also runs `tests/Linkroute.Tests`, which opens the real tray menu and rules window. CI does both.
 
-To see decisions without opening anything, set `"dryRun": true` in `%APPDATA%\Linkroute\settings.json`, restart Linkroute, and use **Open Log** from the menu.
+To see decisions without opening anything, quit Linkroute from the tray menu, set `"dryRun": true` in `%APPDATA%\Linkroute\settings.json`, start Linkroute again, and use **Open Log** from the menu.
 
 To stop using it, choose a different default browser in Settings → Apps → Default apps, then run `scripts\uninstall.ps1`.
 
@@ -50,21 +50,23 @@ To stop using it, choose a different default browser in Settings → Apps → De
 
 - Linkroute registers `"Linkroute.exe" --open %1`, and everything after `--open` is read verbatim as **one** link (like Chrome's `--single-argument`), so a crafted URL can't inject switches.
 - Only `http`/`https` links and existing local files (via the .html association) are accepted. `javascript:`, `file:` links, and anything starting with `-` are refused.
-- Links are passed to browsers in percent-encoded form, which can't contain spaces or quotes or start with `-`, so each one is always exactly one argument.
-- The pipe between Linkroute processes is restricted to the current user (`PipeOptions.CurrentUserOnly`).
+- Links passed to browsers never contain spaces, quotes or a leading `-`, so each one is always exactly one argument. A link that's safe as written is passed on unchanged after the host; anything else is percent-encoded.
+- The pipe between Linkroute processes is restricted to the current user (`PipeOptions.CurrentUserOnly`), which also keeps elevated and ordinary processes apart. A link clicked in an app running as administrator therefore can't reach the tray app; that Linkroute process opens it directly instead, by the same rules. As with any default browser, a browser started that way starts as administrator unless it drops those rights itself or is already running.
 - Link hosts are only logged in dry-run mode.
 - The exe is unsigned, so SmartScreen will warn if you share it. Sign it (e.g. Azure Trusted Signing) before distributing.
 
 ## Layout
 
-- `src/Linkroute.Core` — pure, cross-platform logic: rule matching (same syntax as the macOS app), Chromium `Local State` / Firefox `profiles.ini` parsing, command-line parsing and link validation, Chromium data-folder discovery. Unit tested in `tests/`.
+- `src/Linkroute.Core` — pure, cross-platform logic: rule matching (same syntax as the macOS app), Chromium `Local State` / Firefox `profiles.ini` parsing, command-line parsing and link validation, Chromium data-folder discovery, settings (`Settings.cs`), and choosing the destination (`Router.cs`). Unit tested in `tests/`.
 - `src/Linkroute` — the WinForms app:
   - `Program.cs` — entry point; reads the Shift key, then either becomes the tray app or forwards the link to it.
   - `SingleInstance.cs` — per-user mutex + named pipe. Windows starts a new process per click; only the first stays.
   - `Registration.cs` — HKCU registry entries for Default apps, `ms-settings:` deep link, Open at Login.
   - `BrowserCatalog.cs` — browsers from the registry, their profiles and icons, which are running.
   - `ForegroundTracker.cs` — `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` for follow mode.
-  - `Router.cs`, `Launcher.cs`, `TrayController.cs`, `LinkPicker.cs`, `RulesForm.cs` — as on macOS.
+  - `LinkHandler.cs` — validates incoming links and opens them where the router says.
+  - `DirectOpen.cs` — opens a link without the tray app when it can't be reached (e.g. clicked in an elevated app).
+  - `Launcher.cs`, `TrayController.cs`, `LinkPicker.cs`, `RulesForm.cs` — as on macOS.
 - `scripts/` — install / uninstall.
 
 ## Verify on Windows
@@ -76,6 +78,8 @@ Things that can only be checked on a real machine (a Parallels VM is fine):
 - [ ] The browser window comes to the **front**. Foreground rights are passed from the click → forwarding process → tray app → browser via `AllowSetForegroundWindow`; this chain is the most likely thing to need fixing.
 - [ ] Shift-click shows the picker at the pointer with keyboard focus (1–9, arrows, Esc).
 - [ ] Follow mode tracks browser switches; profile targeting works for Chrome/Edge/Firefox.
+- [ ] A link clicked in an app running as administrator opens, with and without Shift.
+- [ ] The tray menu opens above the taskbar, at the pointer, on the first click.
 - [ ] Tray icon is crisp at 125%/150% scaling.
 
 ## Ideas not built yet

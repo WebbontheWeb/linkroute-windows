@@ -17,8 +17,8 @@ internal static class Launcher
             return;
         }
 
-        // Every link is passed as its percent-encoded absolute form, which can't contain spaces or
-        // quotes and can't start with '-', so it can never become a separate argument or a switch.
+        // ToArgument's result can't contain spaces or quotes and can't start with '-', so a link can
+        // never become a separate argument or a switch.
         var links = urls.Select(Links.ToArgument).ToList();
         if (links.Count == 0) return;
 

@@ -20,7 +20,8 @@ public sealed class ChromiumLocalState
     {
         using var doc = JsonDocument.Parse(json);
         var profiles = new List<Profile>();
-        if (doc.RootElement.TryGetProperty("profile", out var profile) && profile.ValueKind == JsonValueKind.Object)
+        if (doc.RootElement.ValueKind == JsonValueKind.Object
+            && doc.RootElement.TryGetProperty("profile", out var profile) && profile.ValueKind == JsonValueKind.Object)
         {
             if (profile.TryGetProperty("info_cache", out var cache) && cache.ValueKind == JsonValueKind.Object)
             {

@@ -29,9 +29,18 @@ jobs:
         run: |
           $client = 'HKCU:\Software\Clients\StartMenuInternet\Linkroute'
           $exe = "$env:LOCALAPPDATA\Programs\Linkroute\Linkroute.exe"
-          # Twice: the second run has to replace a copy that may be running.
+          function Wait-Started {
+            for ($i = 0; $i -lt 40; $i++) {
+              if (Get-Process Linkroute -ErrorAction SilentlyContinue) { return }
+              Start-Sleep -Milliseconds 500
+            }
+            throw 'Linkroute did not start'
+          }
+          # Twice: the second run replaces a running copy, and uninstalling removes one.
           .\scripts\install.ps1
+          Wait-Started
           .\scripts\install.ps1
+          Wait-Started
           if (-not (Test-Path $client) -or -not (Test-Path $exe)) { throw 'Not installed' }
           .\scripts\uninstall.ps1
           if ((Test-Path $client) -or (Test-Path $exe)) { throw 'Not uninstalled' }

@@ -21,6 +21,7 @@ for ($attempt = 1; Test-Path $dest; $attempt++) {
         if ($attempt -ge 5) {
             throw "Couldn't remove $dest. If Linkroute is running as administrator, close it and try again. ($_)"
         }
+        Start-Sleep -Milliseconds 500
     }
 }
 

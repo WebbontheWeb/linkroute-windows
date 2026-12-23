@@ -33,6 +33,7 @@ try {
             if ($attempt -ge 5) {
                 throw "Couldn't replace the installed copy. If Linkroute is running as administrator, close it and try again. ($_)"
             }
+            Start-Sleep -Milliseconds 500
         }
     }
 }

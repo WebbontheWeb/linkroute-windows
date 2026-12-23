@@ -51,7 +51,7 @@ To stop using it, choose a different default browser in Settings → Apps → De
 - Linkroute registers `"Linkroute.exe" --open %1`, and everything after `--open` is read verbatim as **one** link (like Chrome's `--single-argument`), so a crafted URL can't inject switches.
 - Only `http`/`https` links and existing local files (via the .html association) are accepted. `javascript:`, `file:` links, and anything starting with `-` are refused.
 - Links passed to browsers never contain spaces, quotes or a leading `-`, so each one is always exactly one argument. A link that's safe as written is passed on unchanged after the host; anything else is percent-encoded.
-- The pipe between Linkroute processes is restricted to the current user (`PipeOptions.CurrentUserOnly`), which also keeps elevated and ordinary processes apart. A link clicked in an app running as administrator therefore can't reach the tray app; that Linkroute process opens it directly instead, by the same rules.
+- The pipe between Linkroute processes is restricted to the current user (`PipeOptions.CurrentUserOnly`), which also keeps elevated and ordinary processes apart. A link clicked in an app running as administrator therefore can't reach the tray app; that Linkroute process opens it directly instead, by the same rules. As with any default browser, a browser started that way starts as administrator unless it drops those rights itself or is already running.
 - Link hosts are only logged in dry-run mode.
 - The exe is unsigned, so SmartScreen will warn if you share it. Sign it (e.g. Azure Trusted Signing) before distributing.
 

@@ -47,8 +47,18 @@ internal sealed class TrayController : IDisposable
 
     internal ContextMenuStrip Menu => _menu;
 
+    /// <summary>For tests: raises the icon's events for a left click.</summary>
+    internal void Click()
+    {
+        foreach (var name in new[] { "OnMouseDown", "OnMouseUp" })
+        {
+            typeof(NotifyIcon).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(_icon, [new MouseEventArgs(MouseButtons.Left, 1, 0, 0, 0)]);
+        }
+    }
+
     /// <summary>What NotifyIcon does on right-click; there's no public way to ask for it.</summary>
-    internal void ShowMenu() =>
+    private void ShowMenu() =>
         typeof(NotifyIcon).GetMethod("ShowContextMenu", BindingFlags.Instance | BindingFlags.NonPublic)?.Invoke(_icon, null);
 
     /// <summary>Follow mode: the Linkroute icon. Pinned: the browser's icon, with the profile in the tooltip.</summary>
@@ -84,7 +94,7 @@ internal sealed class TrayController : IDisposable
     }
 
     /// <summary>Brings the menu up to date just before it's shown.</summary>
-    internal void PrepareMenu()
+    private void PrepareMenu()
     {
         if (_menu.Visible) return;
         _catalog.Refresh();

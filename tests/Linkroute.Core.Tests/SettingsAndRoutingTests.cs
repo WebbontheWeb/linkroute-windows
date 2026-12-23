@@ -75,6 +75,28 @@ public sealed class SettingsStoreTests : IDisposable
     }
 
     [Fact]
+    public void HandEditedFilesMayHaveCommentsAndTrailingCommas()
+    {
+        File.WriteAllText(FilePath, "{ // try it out\n \"dryRun\": true, }");
+        Assert.True(NewStore().Current.DryRun);
+        Assert.Empty(_errors);
+    }
+
+    [Theory]
+    [InlineData("*.acme.com")]
+    [InlineData("https://acme.com/")]
+    [InlineData("acme.com.")]
+    public void SetRuleRetargetsAnEquivalentRule(string existing)
+    {
+        var store = NewStore();
+        store.Current.Rules.Add(new Rule(existing, new Target("Chrome")));
+        store.Current.Rules.Add(new Rule("acme.com/path", new Target("Chrome")));
+        store.SetRule("acme.com", new Target("Edge"));
+        Assert.Equal(2, store.Current.Rules.Count);
+        Assert.Equal(new Target("Edge"), RuleMatcher.BestMatch(store.Current.Rules, new Uri("https://acme.com/"))?.Target);
+    }
+
+    [Fact]
     public void SetRuleReplacesTheSamePattern()
     {
         var store = NewStore();

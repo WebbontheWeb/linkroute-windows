@@ -23,3 +23,15 @@ jobs:
           dotnet-version: 10.0.x
       - run: dotnet build -warnaserror
       - run: dotnet test --no-build
+      - name: Install and uninstall
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $client = 'HKCU:\Software\Clients\StartMenuInternet\Linkroute'
+          $exe = "$env:LOCALAPPDATA\Programs\Linkroute\Linkroute.exe"
+          # Twice: the second run has to replace a copy that may be running.
+          .\scripts\install.ps1
+          .\scripts\install.ps1
+          if (-not (Test-Path $client) -or -not (Test-Path $exe)) { throw 'Not installed' }
+          .\scripts\uninstall.ps1
+          if ((Test-Path $client) -or (Test-Path $exe)) { throw 'Not uninstalled' }

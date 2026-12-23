@@ -45,6 +45,10 @@ internal static class Program
         instance.Listen(app.Receive);
         if (message is not null) app.Receive(message);
         Application.Run(app);
+
+        // Links that arrived while quitting: their senders have already exited.
+        instance.StopListening();
+        while (app.TryTakeUnrouted(out var late)) DirectOpen.Run(late with { Picker = false });
         return 0;
     }
 }

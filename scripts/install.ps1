@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
 $dest = Join-Path $env:LOCALAPPDATA 'Programs\Linkroute'
+$session = (Get-Process -Id $PID).SessionId
 $rid = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'win-arm64' } else { 'win-x64' }
 
 # Build somewhere else first: the installed copy keeps handling links meanwhile, and stays
@@ -19,20 +20,25 @@ try {
 
     New-Item -ItemType Directory -Path $dest -Force | Out-Null
     for ($attempt = 1; ; $attempt++) {
-        # A running copy holds the exe open, and clicking a link starts it again: stop, copy, retry.
-        Get-Process Linkroute -ErrorAction SilentlyContinue | Stop-Process -Force
-        Start-Sleep -Milliseconds 300
         try {
+            # A running copy holds the exe open, and clicking a link starts it again: stop, copy, retry.
+            # Only this session's: another signed-in user has their own.
+            Get-Process Linkroute -ErrorAction SilentlyContinue |
+                Where-Object { $_.SessionId -eq $session } | Stop-Process -Force
+            Start-Sleep -Milliseconds 300
             Copy-Item (Join-Path $staging '*') $dest -Recurse -Force
             break
         }
         catch {
-            if ($attempt -ge 5) { throw }
+            if ($attempt -ge 5) {
+                throw "Couldn't replace the installed copy. If Linkroute is running as administrator, close it and try again. ($_)"
+            }
         }
     }
 }
 finally {
-    if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
+    # A virus scanner may still hold the new exe; leftovers in the temp folder mustn't fail the install.
+    if (Test-Path $staging) { Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
 $exe = Join-Path $dest 'Linkroute.exe'

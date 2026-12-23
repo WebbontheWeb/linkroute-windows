@@ -29,6 +29,9 @@ public sealed class SettingsStore
     private static readonly JsonSerializerOptions Json = new()
     {
         WriteIndented = true,
+        // The README invites editing this file by hand.
+        AllowTrailingCommas = true,
+        ReadCommentHandling = JsonCommentHandling.Skip,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
@@ -92,11 +95,15 @@ public sealed class SettingsStore
         Changed?.Invoke();
     }
 
-    /// <summary>Adds a rule, replacing any existing rule with the same pattern.</summary>
+    /// <summary>
+    /// Adds a rule, or retargets the existing one that matches the same links ("*.acme.com" is
+    /// "acme.com"): a second rule would tie with it, and the first one listed wins.
+    /// </summary>
     public void SetRule(string pattern, Target target)
     {
         var rules = Current.Rules;
-        var existing = rules.FirstOrDefault(r => string.Equals(r.Pattern, pattern, StringComparison.OrdinalIgnoreCase));
+        var parsed = RuleMatcher.Parse(pattern);
+        var existing = parsed is null ? null : rules.FirstOrDefault(r => RuleMatcher.Parse(r.Pattern) == parsed);
         if (existing is not null)
         {
             existing.Target = target;

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Pipes;
 using System.Security.Principal;
 using System.Text.Json;
@@ -15,12 +16,15 @@ internal sealed record LinkMessage(string[] Links, bool Picker);
 /// </summary>
 internal sealed class SingleInstance : IDisposable
 {
-    // Per user, so two people signed in to the same PC each get their own Linkroute.
-    private static readonly string DefaultName = "Linkroute-" + (WindowsIdentity.GetCurrent().User?.Value ?? "user");
+    // Per user and session, so everyone signed in to the PC gets their own Linkroute, and a link
+    // opens on the desktop it was clicked on. (Pipe names, unlike Local\ mutexes, span sessions.)
+    private static readonly string DefaultName =
+        $"Linkroute-{WindowsIdentity.GetCurrent().User?.Value ?? "user"}-{Process.GetCurrentProcess().SessionId}";
 
     private readonly string _name;
     private readonly Mutex? _mutex;
     private readonly CancellationTokenSource _stop = new();
+    private Task _listening = Task.CompletedTask;
 
     public bool IsPrimary { get; }
 
@@ -67,7 +71,7 @@ internal sealed class SingleInstance : IDisposable
     /// <summary>Accepts forwarded links on a background thread; <paramref name="onMessage"/> must marshal to the UI.</summary>
     public void Listen(Action<LinkMessage> onMessage)
     {
-        _ = Task.Run(async () =>
+        _listening = Task.Run(async () =>
         {
             while (!_stop.IsCancellationRequested)
             {
@@ -77,7 +81,8 @@ internal sealed class SingleInstance : IDisposable
                         NamedPipeServerStream.MaxAllowedServerInstances, PipeTransmissionMode.Byte,
                         PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                     await server.WaitForConnectionAsync(_stop.Token);
-                    var message = await JsonSerializer.DeserializeAsync<LinkMessage>(server, cancellationToken: _stop.Token);
+                    // Not cancelled by _stop: the sender already considers this link delivered.
+                    var message = await JsonSerializer.DeserializeAsync<LinkMessage>(server);
                     if (message is { Links.Length: > 0 }) onMessage(message);
                 }
                 catch (OperationCanceledException)
@@ -97,6 +102,13 @@ internal sealed class SingleInstance : IDisposable
                 }
             }
         });
+    }
+
+    /// <summary>Stops accepting links, after finishing with one that's being received.</summary>
+    public void StopListening()
+    {
+        _stop.Cancel();
+        _listening.Wait(TimeSpan.FromSeconds(1));
     }
 
     public void Dispose()

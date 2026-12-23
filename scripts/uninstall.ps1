@@ -5,7 +5,10 @@ $ErrorActionPreference = 'Stop'
 $dest = Join-Path $env:LOCALAPPDATA 'Programs\Linkroute'
 $exe = Join-Path $dest 'Linkroute.exe'
 
-Get-Process Linkroute -ErrorAction SilentlyContinue | Stop-Process -Force
+# Only this session's: another signed-in user has their own.
+$session = (Get-Process -Id $PID).SessionId
+Get-Process Linkroute -ErrorAction SilentlyContinue |
+    Where-Object { $_.SessionId -eq $session } | Stop-Process -Force
 if (Test-Path $exe) {
     & $exe --unregister | Out-Null
     Start-Sleep -Milliseconds 300

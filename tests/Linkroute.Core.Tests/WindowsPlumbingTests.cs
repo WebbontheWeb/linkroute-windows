@@ -132,6 +132,9 @@ public class LinksTests
     [InlineData("HTTPS://X.com:443/A/../b", "https://x.com/A/../b")]
     [InlineData("https://x.com?a=1", "https://x.com/?a=1")]
     [InlineData("https://x.com", "https://x.com/")]
+    [InlineData("https://good.com@evil.com/a", "https://good.com@evil.com/a")]
+    [InlineData("https://evil.com#@good.com/", "https://evil.com/#@good.com/")]
+    [InlineData("https://evil.com?@good.com/", "https://evil.com/?@good.com/")]
     // Not safe or not plain ASCII: percent-encoded.
     [InlineData("https://x.com/ü", "https://x.com/%C3%BC")]
     [InlineData("https://x.com/?a=b\\", "https://x.com/?a=b%5C")]
@@ -141,7 +144,7 @@ public class LinksTests
         Assert.True(Links.IsSafeArgument(argument));
     }
 
-    /// <summary>Whatever is accepted must be passable, safe, and name the same host the rules saw.</summary>
+    /// <summary>Whatever is accepted must be passable, safe, and keep the parsed scheme and host.</summary>
     [Fact]
     public void AcceptedLinksAlwaysMakeSafeArguments()
     {

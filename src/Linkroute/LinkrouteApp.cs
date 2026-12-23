@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using Linkroute.Core;
 
 namespace Linkroute;
@@ -18,6 +20,7 @@ internal sealed class LinkrouteApp : ApplicationContext
     private readonly SynchronizationContext _ui;
     /// <summary>Executables seen activating that are known not to be browsers, so app switches stay cheap.</summary>
     private readonly HashSet<string> _nonBrowsers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentQueue<LinkMessage> _incoming = new();
     private RulesForm? _rulesForm;
 
     public LinkrouteApp()
@@ -36,7 +39,14 @@ internal sealed class LinkrouteApp : ApplicationContext
     }
 
     /// <summary>Called from any thread with links forwarded by another Linkroute process.</summary>
-    public void Receive(LinkMessage message) => _ui.Post(_ => Route(message), null);
+    public void Receive(LinkMessage message)
+    {
+        _incoming.Enqueue(message);
+        _ui.Post(_ => { while (_incoming.TryDequeue(out var next)) Route(next); }, null);
+    }
+
+    /// <summary>After the message loop has ended: a link that came too late for it.</summary>
+    public bool TryTakeUnrouted([NotNullWhen(true)] out LinkMessage? message) => _incoming.TryDequeue(out message);
 
     private void Route(LinkMessage message)
     {

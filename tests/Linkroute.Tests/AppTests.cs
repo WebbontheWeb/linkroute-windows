@@ -43,10 +43,11 @@ public sealed class AppTests : IDisposable
 
         for (var i = 1; i <= 3; i++)
         {
-            tray.PrepareMenu();
-            tray.ShowMenu();
+            store.SetRule($"site{i}.com", new Target("Nowhere"));
+            tray.Click();
             Assert.True(tray.Menu.Visible, $"menu didn't open on click {i}");
-            Assert.Contains(tray.Menu.Items.Cast<ToolStripItem>(), item => item.Text == "Quit Linkroute");
+            // Rebuilt for this click, not left over from the last one.
+            Assert.Contains(tray.Menu.Items.Cast<ToolStripItem>(), item => item.Text == $"Domain Rules ({i})…");
             tray.Menu.Close();
             Application.DoEvents();
         }
@@ -95,7 +96,7 @@ public sealed class AppTests : IDisposable
     {
         var catalog = new BrowserCatalog();
         catalog.Refresh();
-        if (catalog.Browsers.Count == 0) return;  // nothing to point a rule at
+        Assert.NotEmpty(catalog.Browsers);  // Windows always has Edge
         var store = NewStore();
         using var form = new RulesForm(store, catalog);
         form.Show();
@@ -110,15 +111,20 @@ public sealed class AppTests : IDisposable
     });
 
     [Fact]
-    public void ListenerSurvivesABadMessage()
+    public void ListenerSurvivesFailuresUntilStopped()
     {
         var name = "Linkroute-test-" + Guid.NewGuid();
         using var received = new BlockingLinks();
         // The mutex must be released by the thread that made it, so no awaits here.
         using var instance = new SingleInstance(name);
         Assert.True(instance.IsPrimary);
-        instance.Listen(received.Add);
+        instance.Listen(message =>
+        {
+            if (message.Links[0] == "fail") throw new InvalidOperationException("test");
+            received.Add(message);
+        });
 
+        Assert.True(SingleInstance.Forward(new LinkMessage(["fail"], Picker: false), name));
         using (var pipe = new NamedPipeClientStream(".", name, PipeDirection.Out, PipeOptions.CurrentUserOnly))
         {
             pipe.Connect(3000);
@@ -129,6 +135,9 @@ public sealed class AppTests : IDisposable
         var message = received.Take();
         Assert.Equal(["https://a.com/"], message.Links);
         Assert.True(message.Picker);
+
+        instance.StopListening();
+        Assert.False(SingleInstance.Forward(new LinkMessage(["https://a.com/"], Picker: false), name));
     }
 
     [Fact]

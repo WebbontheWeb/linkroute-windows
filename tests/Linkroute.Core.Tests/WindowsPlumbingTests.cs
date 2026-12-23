@@ -39,6 +39,7 @@ public class CommandLineTests
         var c = CommandLine.Parse(Exe + @" --open ""C:\My Pages\index.html""");
         Assert.Equal(@"C:\My Pages\index.html", c.Argument);
         Assert.Equal(@"C:\My Pages\index.html", CommandLine.Parse(Exe + @" --open C:\My Pages\index.html").Argument);
+        Assert.Equal(@"C:\My  Pages\index.html", CommandLine.Parse(Exe + @" --open C:\My  Pages\index.html").Argument);
     }
 
     [Theory]
@@ -62,6 +63,14 @@ public class CommandLineTests
 
         var noPlaceholder = CommandLine.Expand(@"""C:\b\b.exe""", "https://a.com/");
         Assert.Equal("https://a.com/", noPlaceholder?.Arguments);
+    }
+
+    [Fact]
+    public void ExpandDoesNotExpandPlaceholdersInsideTheLink()
+    {
+        Assert.Equal("--a https://a.com/?x=%1%L https://a.com/?x=%1%L",
+            CommandLine.Expand(@"""C:\b\b.exe"" --a %1 %L", "https://a.com/?x=%1%L")?.Arguments);
+        Assert.Equal("--a https://a.com/%1", CommandLine.Expand(@"""C:\b\b.exe"" --a", "https://a.com/%1")?.Arguments);
     }
 
     [Fact]
@@ -90,6 +99,10 @@ public class LinksTests
     [InlineData("ftp://example.com")]
     [InlineData("example.com")]
     [InlineData("")]
+    [InlineData("https://\u00a0example.com/")]
+    [InlineData(@"https://x.com\@evil.com/")]
+    [InlineData(@"\\?\C:\x.html")]
+    [InlineData(@"\\")]
     public void RefusesEverythingElse(string raw) => Assert.Null(Accept(raw));
 
     [Fact]
@@ -112,6 +125,42 @@ public class LinksTests
         Assert.Equal("https://x.com/a%22%20b", Links.ToArgument(new Uri("https://x.com/a\" b")));
     }
 
+    [Theory]
+    // Safe as written: passed on unchanged.
+    [InlineData("https://x.com/%41%7E?s=%41%7e%2F", "https://x.com/%41%7E?s=%41%7e%2F")]
+    [InlineData("https://x.com/?q=100%", "https://x.com/?q=100%")]
+    [InlineData("HTTPS://X.com:443/A/../b", "https://x.com/A/../b")]
+    [InlineData("https://x.com?a=1", "https://x.com/?a=1")]
+    [InlineData("https://x.com", "https://x.com/")]
+    // Not safe or not plain ASCII: percent-encoded.
+    [InlineData("https://x.com/ü", "https://x.com/%C3%BC")]
+    [InlineData("https://x.com/?a=b\\", "https://x.com/?a=b%5C")]
+    public void LinksAreOnlyRewrittenWhenNeeded(string link, string argument)
+    {
+        Assert.Equal(argument, Links.ToArgument(Accept(link)!));
+        Assert.True(Links.IsSafeArgument(argument));
+    }
+
+    /// <summary>Whatever is accepted must be passable, safe, and name the same host the rules saw.</summary>
+    [Fact]
+    public void AcceptedLinksAlwaysMakeSafeArguments()
+    {
+        var random = new Random(1);
+        for (var i = 0; i < 50_000; i++)
+        {
+            var junk = new string(Enumerable.Range(0, random.Next(1, 12))
+                .Select(_ => (char)random.Next(1, random.Next(3) == 0 ? 0x3100 : 128)).ToArray());
+            foreach (var prefix in new[] { "https://", "https://x.com", "https://x.com/", "https://x.com/?" })
+            {
+                if (Accept(prefix + junk) is not { } url) continue;
+                var argument = Links.ToArgument(url);
+                Assert.True(Links.IsSafeArgument(argument), argument);
+                Assert.False(argument.EndsWith('\\'), argument);
+                Assert.StartsWith(url.GetLeftPart(UriPartial.Authority) + "/", argument, StringComparison.Ordinal);
+            }
+        }
+    }
+
     [Fact]
     public void ShortenHidesUserinfo()
     {
@@ -123,6 +172,7 @@ public class LinksTests
     public void RuleDomainDropsWww()
     {
         Assert.Equal("example.com", Links.RuleDomain(new Uri("https://www.Example.com/x")));
+        Assert.Equal("www.com", Links.RuleDomain(new Uri("https://www.com/")));
         Assert.Null(Links.RuleDomain(new Uri("file:///C:/a.html")));
     }
 }

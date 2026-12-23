@@ -30,23 +30,26 @@ internal sealed class TrayController : IDisposable
         _quit = quit;
         _appIcon = Icon.ExtractAssociatedIcon(Environment.ProcessPath ?? Application.ExecutablePath) ?? SystemIcons.Application;
 
-        _menu.Opening += (_, _) =>
-        {
-            _catalog.Refresh();
-            Rebuild();
-        };
+        PrepareMenu();
+        // WinForms cancels opening by default when it hasn't laid out any items yet.
+        _menu.Opening += (_, e) => e.Cancel = false;
         _icon = new NotifyIcon { ContextMenuStrip = _menu, Visible = true };
+        // Fill the menu on mouse-down, not in Opening: by then WinForms has already placed the menu
+        // above the taskbar using its old size.
+        _icon.MouseDown += (_, _) => PrepareMenu();
         // Left-click opens the same menu as right-click, like a macOS menu bar item.
         _icon.MouseUp += (_, e) =>
         {
-            if (e.Button == MouseButtons.Left)
-            {
-                typeof(NotifyIcon).GetMethod("ShowContextMenu", BindingFlags.Instance | BindingFlags.NonPublic)
-                    ?.Invoke(_icon, null);
-            }
+            if (e.Button == MouseButtons.Left) ShowMenu();
         };
         RefreshIcon();
     }
+
+    internal ContextMenuStrip Menu => _menu;
+
+    /// <summary>What NotifyIcon does on right-click; there's no public way to ask for it.</summary>
+    internal void ShowMenu() =>
+        typeof(NotifyIcon).GetMethod("ShowContextMenu", BindingFlags.Instance | BindingFlags.NonPublic)?.Invoke(_icon, null);
 
     /// <summary>Follow mode: the Linkroute icon. Pinned: the browser's icon, with the profile in the tooltip.</summary>
     public void RefreshIcon()
@@ -80,13 +83,22 @@ internal sealed class TrayController : IDisposable
         };
     }
 
+    /// <summary>Brings the menu up to date just before it's shown.</summary>
+    internal void PrepareMenu()
+    {
+        if (_menu.Visible) return;
+        _catalog.Refresh();
+        Rebuild();
+    }
+
     private void Rebuild()
     {
-        foreach (ToolStripItem old in _menu.Items) old.Dispose();
+        // A copy, because disposing an item removes it from the menu.
+        foreach (var old in _menu.Items.Cast<ToolStripItem>().ToArray()) old.Dispose();
         _menu.Items.Clear();
         var items = _menu.Items;
         var current = _router.ModeTarget();
-        items.Add(Disabled(Headline(current)));
+        items.Add(Disabled(MenuText.Escape(Headline(current))));
         items.Add(new ToolStripSeparator());
 
         items.Add(Action("Follow Last-Used Browser", () => _router.Follow(),
@@ -128,7 +140,7 @@ internal sealed class TrayController : IDisposable
                     continue;
                 }
                 // Profiles of closed browsers live in a submenu to keep the menu short.
-                var parent = new ToolStripMenuItem(browser.Name, basic.Image)
+                var parent = new ToolStripMenuItem(MenuText.Escape(browser.Name), basic.Image)
                 {
                     Checked = pinned?.Browser == browser.Id,
                 };
@@ -145,7 +157,7 @@ internal sealed class TrayController : IDisposable
         }
 
         items.Add(new ToolStripSeparator());
-        var ruleCount = _store.Current.Rules.Count(r => r.Enabled);
+        var ruleCount = _store.Current.Rules.Count(r => r.Enabled && RuleMatcher.IsValid(r.Pattern));
         items.Add(Action(ruleCount > 0 ? $"Domain Rules ({ruleCount})…" : "Domain Rules…", _showRules));
         items.Add(Disabled("Hold Shift while clicking a link to choose"));
 
@@ -161,7 +173,7 @@ internal sealed class TrayController : IDisposable
     }
 
     private ToolStripMenuItem PinItem(Target target, string title, bool icon, Target? pinned) =>
-        Action(title, () => _router.Pin(target), check: pinned == target, image: icon ? _catalog.Icon(target.Browser) : null);
+        Action(MenuText.Escape(title), () => _router.Pin(target), check: pinned == target, image: icon ? _catalog.Icon(target.Browser) : null);
 
     private static ToolStripMenuItem Action(string title, Action handler, bool check = false, Image? image = null)
     {

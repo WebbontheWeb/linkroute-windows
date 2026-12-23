@@ -14,6 +14,7 @@ internal sealed class RulesForm : Form
     private readonly BrowserCatalog _catalog;
     private readonly DataGridView _grid = new();
     private readonly List<TargetOption> _options;
+    private readonly TargetTitles _titles = new();
     private bool _loading;
 
     public RulesForm(SettingsStore store, BrowserCatalog catalog)
@@ -87,46 +88,68 @@ internal sealed class RulesForm : Form
                 _grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
         };
         _grid.CellValueChanged += (_, e) => { if (!_loading && e.RowIndex >= 0) SaveRow(e.RowIndex); };
+        // The Delete key removes the row by itself; the rule has to go with it.
+        _grid.UserDeletedRow += (_, e) =>
+        {
+            if (e.Row.Tag is Rule rule && _store.Current.Rules.Remove(rule)) _store.Save();
+        };
         _grid.DataError += (_, e) => e.ThrowException = false;
 
-        LoadRules();
+        foreach (var option in _options) ComboTitle(option.Target);
+        SyncFromStore();
+        _store.Changed += SyncFromStore;
     }
 
-    /// <summary>Combo values are the option title; a rule for a browser that's gone gets its own entry.</summary>
-    private string TitleFor(Target target) =>
-        _options.FirstOrDefault(o => o.Target == target)?.Title ?? _catalog.Title(target);
+    internal DataGridView Grid => _grid;
 
-    private void LoadRules()
+    /// <summary>The target's entry in the "Open in" list, added if missing (e.g. its browser was removed).</summary>
+    private string ComboTitle(Target target)
+    {
+        var title = _titles.Add(target, _catalog.Title(target));
+        var items = ((DataGridViewComboBoxColumn)_grid.Columns[TargetColumn]).Items;
+        if (!items.Contains(title)) items.Add(title);
+        return title;
+    }
+
+    /// <summary>
+    /// Brings the grid up to date with rules added or retargeted elsewhere (the picker's "Always Open")
+    /// without disturbing what's being edited. The first call fills it.
+    /// </summary>
+    private void SyncFromStore()
     {
         _loading = true;
-        var combo = (DataGridViewComboBoxColumn)_grid.Columns[TargetColumn];
-        combo.Items.Clear();
-        foreach (var o in _options) combo.Items.Add(o.Title);
+        var rows = _grid.Rows.Cast<DataGridViewRow>().ToDictionary(r => (Rule)r.Tag!);
         foreach (var rule in _store.Current.Rules)
         {
-            var title = TitleFor(rule.Target);
-            if (!combo.Items.Contains(title)) combo.Items.Add(title);
-        }
-
-        _grid.Rows.Clear();
-        foreach (var rule in _store.Current.Rules)
-        {
-            var i = _grid.Rows.Add(rule.Enabled, rule.Pattern, TitleFor(rule.Target));
-            _grid.Rows[i].Tag = rule;
-            Validate(i);
+            var title = ComboTitle(rule.Target);
+            if (rows.TryGetValue(rule, out var row))
+            {
+                if (row.Cells[EnabledColumn].Value is not bool on || on != rule.Enabled)
+                    row.Cells[EnabledColumn].Value = rule.Enabled;
+                if (row.Cells[TargetColumn].Value as string != title) row.Cells[TargetColumn].Value = title;
+            }
+            else
+            {
+                AddRow(rule);
+            }
         }
         _loading = false;
     }
 
-    private void AddRule()
+    private int AddRow(Rule rule)
+    {
+        var i = _grid.Rows.Add(rule.Enabled, rule.Pattern, ComboTitle(rule.Target));
+        _grid.Rows[i].Tag = rule;
+        Validate(i);
+        return i;
+    }
+
+    internal void AddRule()
     {
         if (_options.Count == 0) return;
-        var rule = new Rule("", _options[0].Target);
-        _store.Current.Rules.Add(rule);
-        _store.Save();
         _loading = true;
-        var i = _grid.Rows.Add(true, "", _options[0].Title);
-        _grid.Rows[i].Tag = rule;
+        // Not saved until it has a pattern (see SaveRow).
+        var i = AddRow(new Rule("", _options[0].Target));
         _loading = false;
         _grid.CurrentCell = _grid.Rows[i].Cells[PatternColumn];
         _grid.BeginEdit(selectAll: true);
@@ -134,9 +157,9 @@ internal sealed class RulesForm : Form
 
     private void RemoveSelected()
     {
-        foreach (DataGridViewRow row in _grid.SelectedRows)
+        foreach (var row in _grid.SelectedRows.Cast<DataGridViewRow>().ToArray())
         {
-            if (row.Tag is Rule rule) _store.Current.Rules.Remove(rule);
+            _store.Current.Rules.Remove((Rule)row.Tag!);
             _grid.Rows.Remove(row);
         }
         _store.Save();
@@ -148,12 +171,22 @@ internal sealed class RulesForm : Form
         if (row.Tag is not Rule rule) return;
         rule.Enabled = row.Cells[EnabledColumn].Value is true;
         rule.Pattern = (row.Cells[PatternColumn].Value as string ?? "").Trim();
-        if (row.Cells[TargetColumn].Value is string title && _options.FirstOrDefault(o => o.Title == title) is { } option)
+        if (row.Cells[TargetColumn].Value is string title && _titles.TryGetTarget(title, out var target))
         {
-            rule.Target = option.Target;
+            rule.Target = target;
         }
         Validate(index);
+
+        var rules = _store.Current.Rules;
+        if (rule.Pattern.Length == 0) rules.Remove(rule);
+        else if (!rules.Contains(rule)) rules.Add(rule);
         _store.Save();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _store.Changed -= SyncFromStore;
+        base.Dispose(disposing);
     }
 
     private void Validate(int index)
@@ -162,6 +195,6 @@ internal sealed class RulesForm : Form
         var pattern = cell.Value as string ?? "";
         cell.ErrorText = pattern.Length == 0 || RuleMatcher.IsValid(pattern)
             ? ""
-            : "Use a domain (example.com) or domain/path (github.com/acme), without ?, #, @ or spaces.";
+            : "Use a domain (example.com) or domain/path (github.com/acme), without ?, # or @.";
     }
 }

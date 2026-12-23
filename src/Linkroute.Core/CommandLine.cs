@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace Linkroute.Core;
 
 /// <summary>What Linkroute was started to do.</summary>
@@ -15,15 +17,18 @@ public enum CommandKind
 
 public sealed record Command(CommandKind Kind, string? Argument = null);
 
-public static class CommandLine
+public static partial class CommandLine
 {
     /// <summary>The switch Linkroute registers in front of <c>%1</c>.</summary>
     public const string OpenSwitch = "--open";
 
     /// <summary>
-    /// Parses the raw process command line (<see cref="Environment.CommandLine"/>).
+    /// Parses the raw process command line, exactly as Windows passed it (GetCommandLineW).
     /// </summary>
     /// <remarks>
+    /// Not <see cref="Environment.CommandLine"/>: .NET rebuilds that from the split arguments, which
+    /// collapses repeated spaces and drops quotes.
+    /// <para/>
     /// Linkroute registers <c>"Linkroute.exe" --open %1</c>. Like Chrome's <c>--single-argument</c>,
     /// everything after <c>--open </c> is taken verbatim as one link, so a crafted URL containing quotes
     /// or spaces can't smuggle in extra switches.
@@ -80,18 +85,13 @@ public static class CommandLine
 
         var c = template.Trim();
         var args = c[0] == '"' ? c[(exe.Length + 2)..] : c[exe.Length..];
-        var hasPlaceholder = false;
-        foreach (var placeholder in new[] { "%1", "%L", "%l" })
-        {
-            if (args.Contains(placeholder, StringComparison.Ordinal))
-            {
-                args = args.Replace(placeholder, link, StringComparison.Ordinal);
-                hasPlaceholder = true;
-            }
-        }
-        if (!hasPlaceholder) args += " " + link;
+        // One pass, so a link that itself contains "%1" or "%L" isn't expanded again.
+        args = Placeholder().IsMatch(args) ? Placeholder().Replace(args, _ => link) : args + " " + link;
         return (exe, args.Trim());
     }
+
+    [GeneratedRegex("%[1Ll]")]
+    private static partial Regex Placeholder();
 
     private static string SkipExecutable(string raw)
     {
